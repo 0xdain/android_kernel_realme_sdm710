@@ -1,0 +1,526 @@
+name: Build RedShift Kernel
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_device:
+        description: 'Target device codename'
+        type: choice
+        required: true
+        default: 'RMX1971'
+        options:
+          - RMX1971
+          - RMX1921
+          - both
+      localversion_suffix:
+        description: 'Optional suffix appended to CONFIG_LOCALVERSION (empty preserves defconfig)'
+        type: string
+        required: false
+        default: ''
+      clean_build:
+        description: 'Bypass ccache for a clean build'
+        type: boolean
+        required: false
+        default: false
+      publish_release:
+        description: 'Publish GitHub Release with flashable ZIP and checksums'
+        type: boolean
+        required: false
+        default: true
+      anykernel3_rmx1921_branch:
+        description: 'AnyKernel3 branch to use for RMX1921'
+        type: string
+        required: true
+        default: 'rxt'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  DEFCONFIG: sdm670-perf_defconfig
+  ANYKERNEL3_REPO: https://github.com/0xdain/AnyKernel3.git
+  ANYKERNEL3_BRANCH_RMX1971: r5p
+
+jobs:
+  build:
+    name: Build (${{ matrix.device }})
+    runs-on: ubuntu-24.04
+    env:
+      ANYKERNEL3_BRANCH_RMX1921: ${{ inputs.anykernel3_rmx1921_branch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        device: ${{ fromJSON(inputs.target_device == 'both' && '["RMX1971", "RMX1921"]' || (inputs.target_device == 'RMX1921' && '["RMX1921"]' || '["RMX1971"]')) }}
+
+    steps:
+      - name: Checkout kernel source
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc \
+            binutils-aarch64-linux-gnu \
+            binutils-arm-linux-gnueabi \
+            bison \
+            build-essential \
+            ccache \
+            cpio \
+            curl \
+            flex \
+            gcc-aarch64-linux-gnu \
+            gcc-arm-linux-gnueabi \
+            lld \
+            kmod \
+            libelf-dev \
+            libncurses-dev \
+            libssl-dev \
+            lz4 \
+            python3 \
+            rsync \
+            unzip \
+            xz-utils \
+            zip \
+            zstd
+
+      - name: Cache Proton Clang toolchain
+        id: cache-proton-clang
+        uses: actions/cache@v4
+        with:
+          path: .deps/proton-clang
+          key: proton-clang-ubuntu-24.04-v1
+
+      - name: Setup Proton Clang toolchain
+        run: |
+          if [[ "${{ steps.cache-proton-clang.outputs.cache-hit }}" != "true" ]] || [[ ! -x ".deps/proton-clang/bin/clang" ]]; then
+            rm -rf .deps/proton-clang
+            mkdir -p .deps
+            git clone --depth 1 https://github.com/kdrag0n/proton-clang.git .deps/proton-clang
+          fi
+          # Ubuntu 24.04 host compatibility: remove outdated GNU ld binaries bundled in Proton Clang
+          rm -f .deps/proton-clang/bin/ld .deps/proton-clang/bin/ld.bfd .deps/proton-clang/bin/ld.gold
+          echo "${PWD}/.deps/proton-clang/bin" >> "${GITHUB_PATH}"
+
+      - name: Setup ccache
+        if: ${{ !inputs.clean_build }}
+        uses: hendrikmuhs/ccache-action@v1.2.23
+        with:
+          key: ${{ matrix.device }}-sdm710-${{ github.ref_name }}
+          restore-keys: |
+            ${{ matrix.device }}-sdm710-
+          max-size: 2G
+
+      - name: Configure and compile kernel
+        env:
+          LOCALVERSION_SUFFIX: ${{ inputs.localversion_suffix }}
+          CLEAN_BUILD: ${{ inputs.clean_build }}
+          KBUILD_BUILD_USER: 0xdain
+          KBUILD_BUILD_HOST: RedShift
+          CCACHE_COMPILERCHECK: content
+        run: |
+          set -euo pipefail
+
+          if [[ "${CLEAN_BUILD}" == "true" ]]; then
+            export CCACHE_DISABLE=1
+          fi
+
+          MAKE_ARGS=(
+            O=out
+            ARCH=arm64
+            LLVM=1
+            LLVM_IAS=1
+            "HOSTCFLAGS=-fuse-ld=lld -Wno-unused-command-line-argument"
+            "CC=ccache clang"
+            LD=ld.lld
+            AR=llvm-ar
+            NM=llvm-nm
+            OBJCOPY=llvm-objcopy
+            OBJDUMP=llvm-objdump
+            READELF=llvm-readelf
+            STRIP=llvm-strip
+            CROSS_COMPILE=aarch64-linux-gnu-
+            CROSS_COMPILE_ARM32=arm-linux-gnueabi-
+          )
+
+          # Generate defconfig without touching arch/arm64/configs/sdm670-perf_defconfig
+          make "${MAKE_ARGS[@]}" "${DEFCONFIG}" 2>&1 | tee build.log
+
+          # Only append to CONFIG_LOCALVERSION in out/.config if an explicit suffix was provided
+          if [[ -n "${LOCALVERSION_SUFFIX}" ]]; then
+            python3 - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          cfg_path = Path("out/.config")
+          text = cfg_path.read_text(encoding="utf-8")
+          suffix = os.environ["LOCALVERSION_SUFFIX"]
+          if not re.fullmatch(r"[A-Za-z0-9._+-]+", suffix):
+            raise SystemExit("localversion_suffix may contain only letters, numbers, '.', '_', '+', and '-'")
+          matches = list(re.finditer(r'^CONFIG_LOCALVERSION="([^"]*)"$', text, flags=re.MULTILINE))
+          if len(matches) != 1:
+            raise SystemExit("Expected exactly one quoted CONFIG_LOCALVERSION in out/.config")
+          match = matches[0]
+          new_line = f'CONFIG_LOCALVERSION="{match.group(1)}{suffix}"'
+          text = text[:match.start()] + new_line + text[match.end():]
+          cfg_path.write_text(text, encoding="utf-8")
+          PY
+            make "${MAKE_ARGS[@]}" olddefconfig 2>&1 | tee -a build.log
+          fi
+
+          # Compile kernel image
+          make -j"$(nproc --all)" "${MAKE_ARGS[@]}" Image.gz-dtb 2>&1 | tee -a build.log
+
+          if [[ ! -f "out/arch/arm64/boot/Image.gz-dtb" ]]; then
+            echo "::error::Expected kernel image out/arch/arm64/boot/Image.gz-dtb was not generated."
+            exit 1
+          fi
+
+          if [[ "${CLEAN_BUILD}" != "true" ]]; then
+            ccache -s
+          fi
+
+      - name: Upload failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: failure-diagnostics-${{ matrix.device }}-${{ github.run_id }}
+          if-no-files-found: ignore
+          retention-days: 7
+          path: |
+            build.log
+            out/.config
+
+      - name: Extract metadata and package AnyKernel3 ZIP
+        env:
+          TARGET_DEVICE: ${{ matrix.device }}
+        run: |
+          set -euo pipefail
+
+          KERNEL_VERSION="$(make -s kernelversion)"
+          LOCALVERSION="$(sed -n 's/^CONFIG_LOCALVERSION="\(.*\)"$/\1/p' out/.config | head -n 1)"
+          if [[ -f "out/include/config/kernel.release" ]]; then
+            KERNEL_RELEASE="$(cat out/include/config/kernel.release)"
+          else
+            KERNEL_RELEASE="$(make -s O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 LD=ld.lld CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi- kernelrelease)"
+          fi
+          CLANG_VERSION="$(.deps/proton-clang/bin/clang --version | head -n 1 | xargs)"
+
+          SUSFS_VERSION="N/A"
+          if [[ -f "include/linux/susfs.h" ]]; then
+            parsed_susfs="$(sed -n 's/^#define[[:space:]]\+SUSFS_VERSION[[:space:]]\+"\(.*\)"/\1/p' include/linux/susfs.h | head -n 1)"
+            if [[ -n "${parsed_susfs}" ]]; then
+              SUSFS_VERSION="${parsed_susfs}"
+            fi
+          fi
+
+          BAKASU_VERSION="$(git -C KernelSU describe --tags --always --dirty)"
+          BAKASU_COMMIT="$(git -C KernelSU rev-parse --short=12 HEAD)"
+          BAKASU_VERSION="${BAKASU_VERSION} (commit ${BAKASU_COMMIT})"
+
+          SHORT_SHA="$(git rev-parse --short=8 HEAD)"
+          BUILD_DATE="$(date -u '+%Y%m%d')"
+          BUILD_TIMESTAMP_UTC="$(date -u '+%Y-%m-%d %H:%M:%S UTC')"
+
+          case "${TARGET_DEVICE}" in
+            RMX1971) AK3_BRANCH="${ANYKERNEL3_BRANCH_RMX1971}" ;;
+            RMX1921) AK3_BRANCH="${ANYKERNEL3_BRANCH_RMX1921}" ;;
+            *)
+              echo "::error::Unsupported target device: ${TARGET_DEVICE}"
+              exit 1
+              ;;
+          esac
+          if [[ ! "${AK3_BRANCH}" =~ ^[A-Za-z0-9._/-]+$ ]] || ! git check-ref-format --branch "${AK3_BRANCH}" >/dev/null; then
+            echo "::error::Invalid AnyKernel3 branch: ${AK3_BRANCH}"
+            exit 1
+          fi
+
+          rm -rf AnyKernel3 out-package
+          git clone --depth 1 --branch "${AK3_BRANCH}" "${ANYKERNEL3_REPO}" AnyKernel3
+
+          cp out/arch/arm64/boot/Image.gz-dtb AnyKernel3/
+          HAS_DTBO="false"
+          if [[ -f "out/arch/arm64/boot/dtbo.img" ]]; then
+            cp out/arch/arm64/boot/dtbo.img AnyKernel3/
+            HAS_DTBO="true"
+          fi
+
+          mkdir -p out-package
+          ZIP_NAME="RedShift-${TARGET_DEVICE}-${BUILD_DATE}-${SHORT_SHA}.zip"
+          (
+            cd AnyKernel3
+            zip -r9 "../out-package/${ZIP_NAME}" . -x '*.git*' 'README*' '*placeholder'
+          )
+
+          (
+            cd out-package
+            sha256sum "${ZIP_NAME}" > "${ZIP_NAME}.sha256"
+          )
+          cp out/.config out-package/kernel.config
+          if [[ "${HAS_DTBO}" == "true" ]]; then
+            cp out/arch/arm64/boot/dtbo.img out-package/dtbo.img
+          fi
+
+          ZIP_SHA256="$(awk '{print $1}' "out-package/${ZIP_NAME}.sha256")"
+          python3 - <<'PY' \
+            "${TARGET_DEVICE}" \
+            "${KERNEL_VERSION}" \
+            "${LOCALVERSION}" \
+            "${KERNEL_RELEASE}" \
+            "${CLANG_VERSION}" \
+            "${SUSFS_VERSION}" \
+            "${BAKASU_VERSION}" \
+            "${BAKASU_COMMIT}" \
+            "${SHORT_SHA}" \
+            "${BUILD_DATE}" \
+            "${BUILD_TIMESTAMP_UTC}" \
+            "${ZIP_NAME}" \
+            "${ZIP_SHA256}" \
+            "${AK3_BRANCH}" \
+            "${HAS_DTBO}"
+          import json
+          import sys
+          from pathlib import Path
+
+          keys = [
+            "device", "kernel_version", "localversion", "kernel_release",
+            "clang_version", "susfs_version", "bakasu_version", "bakasu_commit", "short_sha",
+            "build_date", "build_timestamp_utc", "zip_name", "zip_sha256",
+            "ak3_branch", "has_dtbo"
+          ]
+          data = dict(zip(keys, sys.argv[1:]))
+          Path("out-package/metadata.json").write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+          PY
+
+          echo "Built ${ZIP_NAME}"
+          echo "  Kernel:  ${KERNEL_RELEASE}"
+          echo "  SUSFS:   ${SUSFS_VERSION}"
+          echo "  BakaSU:  ${BAKASU_VERSION}"
+          echo "  Clang:   ${CLANG_VERSION}"
+          echo "  SHA256:  ${ZIP_SHA256}"
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: RedShift-${{ matrix.device }}
+          if-no-files-found: error
+          retention-days: 14
+          path: out-package/*
+
+  release:
+    name: Release & Notify
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository for changelog
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: RedShift-*
+          path: release-artifacts
+
+      - name: Prepare release assets and notes
+        id: prep
+        env:
+          TARGET_DEVICE_INPUT: ${{ inputs.target_device }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+
+          mkdir -p release-files
+          python3 - <<'PY'
+          import html
+          import json
+          import os
+          import shutil
+          import subprocess
+          from pathlib import Path
+
+          artifact_dirs = sorted(p for p in Path("release-artifacts").glob("RedShift-*") if p.is_dir())
+          if not artifact_dirs:
+            raise SystemExit("No build artifacts found.")
+
+          metas = []
+          for d in artifact_dirs:
+            meta_file = d / "metadata.json"
+            if not meta_file.exists():
+              raise SystemExit(f"Missing metadata.json in {d}")
+            meta = json.loads(meta_file.read_text(encoding="utf-8"))
+            meta["_dir"] = d
+            metas.append(meta)
+
+          multi = len(metas) > 1
+          release_dir = Path("release-files")
+
+          for m in metas:
+            d = m["_dir"]
+            dev = m["device"]
+            shutil.copy2(d / m["zip_name"], release_dir / m["zip_name"])
+            shutil.copy2(d / f"{m['zip_name']}.sha256", release_dir / f"{m['zip_name']}.sha256")
+            cfg_dest = f"kernel-{dev}.config" if multi else "kernel.config"
+            shutil.copy2(d / "kernel.config", release_dir / cfg_dest)
+            if (d / "dtbo.img").exists():
+              dtbo_dest = f"dtbo-{dev}.img" if multi else "dtbo.img"
+              shutil.copy2(d / "dtbo.img", release_dir / dtbo_dest)
+
+          device_names = {
+            "RMX1971": "Realme 5 Pro (`RMX1971` / `r5p`)",
+            "RMX1921": "Realme XT (`RMX1921`)",
+          }
+
+          first = metas[0]
+          short_sha = first["short_sha"]
+          build_date = first["build_date"]
+          run_number = os.environ["RUN_NUMBER"]
+          tag_name = f"RedShift-{build_date}-{short_sha}-r{run_number}"
+          devices_label = " & ".join(m["device"] for m in metas)
+          release_title = f"RedShift Kernel | {devices_label} | {build_date} ({short_sha})"
+
+          # Prefer commits since the previous tag; otherwise use the latest 10 non-merge commits.
+          changelog_lines = []
+          prev_tag = ""
+          try:
+            prev_tag = subprocess.check_output(
+              ["git", "describe", "--tags", "--abbrev=0", "HEAD^"],
+              stderr=subprocess.DEVNULL,
+              text=True,
+            ).strip()
+          except subprocess.CalledProcessError:
+            prev_tag = ""
+
+          use_range = False
+          if prev_tag:
+            cnt = int(subprocess.check_output(
+              ["git", "rev-list", "--count", "--no-merges", f"{prev_tag}..HEAD"],
+              text=True,
+            ).strip())
+            use_range = cnt > 0
+
+          git_cmd = ["git", "log", "--no-merges", "--pretty=format:- `%h` %s (%an)"]
+          if use_range:
+            git_cmd.append(f"{prev_tag}..HEAD")
+            changelog_heading = f"### Changelog (since `{prev_tag}`)"
+          else:
+            git_cmd.extend(["-n", "10"])
+            changelog_heading = "### Recent Changes (Last 10 Commits)"
+
+          log_out = subprocess.check_output(git_cmd, text=True).strip()
+          changelog_lines = log_out.splitlines() if log_out else ["- No non-merge commits recorded."]
+
+          notes = [
+            f"# RedShift Kernel ({devices_label})",
+            "",
+            "Linux 4.9 SDM710 kernel with **BakaSU (KernelSU)**, **SUSFS**, and **EROFS** support.",
+            "",
+            "### Supported Devices",
+          ]
+          for m in metas:
+            desc = device_names.get(m["device"], m["device"])
+            notes.append(f"- {desc} — AnyKernel3 branch: `{m['ak3_branch']}`")
+
+          notes.extend([
+            "",
+            "### Build Information",
+            "| Component | Value |",
+            "| --- | --- |",
+            f"| **Linux Version** | `{first['kernel_version']}` |",
+            f"| **LOCALVERSION** | `{first['localversion'] or '(none)'}` |",
+            f"| **Kernel Release** | `{first['kernel_release']}` |",
+            f"| **SUSFS** | `{first['susfs_version']}` |",
+            f"| **BakaSU (KernelSU)** | `{first['bakasu_version']}` |",
+            f"| **Compiler** | `{first['clang_version']}` |",
+            f"| **Commit** | `{short_sha}` |",
+            f"| **Build Time (UTC)** | `{first['build_timestamp_utc']}` |",
+            "",
+            "### Downloads & SHA256 Checksums",
+          ])
+          for m in metas:
+            notes.append(f"- **{m['device']}**: `{m['zip_name']}`")
+            notes.append(f"  - SHA256: `{m['zip_sha256']}`")
+
+          notes.extend([
+            "",
+            changelog_heading,
+            *changelog_lines,
+            "",
+            "### Credits",
+            "- Based on BloodMoon by @Bava7325",
+          ])
+
+          Path("release_notes.md").write_text("\n".join(notes) + "\n", encoding="utf-8")
+
+          # Build concise HTML caption for optional Telegram step (<= 1024 chars)
+          caption_parts = [
+            f"<b>RedShift Kernel Build ({html.escape(devices_label)})</b>",
+            f"<b>Linux:</b> <code>{html.escape(first['kernel_release'])}</code>",
+            f"<b>SUSFS:</b> <code>{html.escape(first['susfs_version'])}</code>",
+            f"<b>BakaSU:</b> <code>{html.escape(first['bakasu_version'])}</code>",
+            f"<b>Clang:</b> <code>{html.escape(first['clang_version'])}</code>",
+            f"<b>Commit:</b> <code>{html.escape(short_sha)}</code>",
+            f"<b>Built:</b> <code>{html.escape(first['build_timestamp_utc'])}</code>",
+          ]
+          for m in metas:
+            caption_parts.append(
+              f"<b>{html.escape(m['device'])} SHA256:</b> <code>{html.escape(m['zip_sha256'])}</code>"
+            )
+          caption_parts.append("<i>Based on BloodMoon by kaderbava &amp; Hadad</i>")
+          tg_caption = "\n".join(caption_parts)
+          if len(tg_caption) > 1024:
+            tg_caption = tg_caption[:1021] + "..."
+          Path("tg_caption.txt").write_text(tg_caption, encoding="utf-8")
+
+          gh_out = Path(os.environ["GITHUB_OUTPUT"])
+          with gh_out.open("a", encoding="utf-8") as f:
+            f.write(f"tag_name={tag_name}\n")
+            f.write(f"release_title={release_title}\n")
+          PY
+
+      - name: Create GitHub Release
+        if: ${{ inputs.publish_release }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.prep.outputs.tag_name }}
+          name: ${{ steps.prep.outputs.release_title }}
+          body_path: release_notes.md
+          files: release-files/*
+          prerelease: false
+          make_latest: true
+          generate_release_notes: false
+
+      - name: Send release ZIP to Telegram (optional)
+        if: ${{ inputs.publish_release }}
+        env:
+          TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+          TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${TG_BOT_TOKEN}" || -z "${TG_CHAT_ID}" ]]; then
+            echo "Telegram secrets not configured; skipping notification."
+            exit 0
+          fi
+
+          CAPTION="$(cat tg_caption.txt)"
+          for zip_file in release-files/*.zip; do
+            [[ -f "${zip_file}" ]] || continue
+            curl --fail-with-body -sS -X POST \
+              "https://api.telegram.org/bot${TG_BOT_TOKEN}/sendDocument" \
+              -F "chat_id=${TG_CHAT_ID}" \
+              -F "document=@${zip_file}" \
+              -F "parse_mode=HTML" \
+              --form-string "caption=${CAPTION}" >/dev/null
+          done
