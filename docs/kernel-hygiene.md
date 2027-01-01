@@ -1,7 +1,25 @@
 # Kernel hygiene and boot-warning notes
 
-This file records the release-hardening audit for RedShift b2-b6 and the
+This file records the release-hardening audit for RedShift b2-b7 and the
 root causes of the four boot-time WARN traces observed on the b1 build.
+
+## Applied in b7
+
+- **Touch IRQ teardown serialized with LCD-triggered TP firmware reset**
+  (`77db8e505306`, `touchpanel_common_driver.c`): `free_irq()` moved from
+  `tp_resume()` into `speedup_resume()` under `ts->mutex`, the same mutex
+  held by the `lcd_trigger_load_tp_fw` reset worker. This stops
+  `free_irq()` from resetting the IRQ depth between the worker's
+  `disable_irq_nosync()` and `enable_irq()`, fixing the
+  `Unbalanced enable for IRQ 272` warning/taint on resume. The test
+  RMX1971 has a non-original replacement panel that may affect the
+  firmware-reload timing; the fix is an IRQ ordering fix, not a
+  panel-specific workaround.
+- **ARM64 LSE atomics enabled** (`9cfcd187b0e6`): `CONFIG_ARM64_LSE_ATOMICS=y`,
+  Clang `-march=armv8.1-a` target when the config is enabled, and
+  `__nops(1)` padding in `arch_spin_trylock()` so the LL/SC alternative
+  matches the 28-byte LSE sequence. Runtime alternatives still fall back
+  to LL/SC on CPUs without LSE. THP was rejected and is unchanged.
 
 ## Applied in b6
 
