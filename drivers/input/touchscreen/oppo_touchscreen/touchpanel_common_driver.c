@@ -7108,17 +7108,6 @@ static void tp_resume(struct device *dev)
     if (ts->loading_fw)
         goto NO_NEED_RESUME;
 
-    //free irq at first
-    if(!ts->irq_trigger_hdl_support) {
-        if (ts->int_mode == UNBANNABLE) {
-            mutex_lock(&ts->mutex);
-        }
-        free_irq(ts->irq, ts);
-        if (ts->int_mode == UNBANNABLE) {
-            mutex_unlock(&ts->mutex);
-        }
-    }
-
     if (ts->ts_ops->reinit_device) {
         ts->ts_ops->reinit_device(ts->chip_data);
     }
@@ -7274,6 +7263,14 @@ static void speedup_resume(struct work_struct *work)
 
     //step1: get mutex for locking i2c acess flow
     mutex_lock(&ts->mutex);
+
+    // Free the IRQ under the same mutex that protects the LCD-triggered
+    // touch firmware reset worker.  Otherwise free_irq() can reset the IRQ
+    // depth while that worker is between disable_irq_nosync() and
+    // enable_irq(), causing an unbalanced enable_irq() warning.
+    if (!ts->irq_trigger_hdl_support) {
+        free_irq(ts->irq, ts);
+    }
 
     if (ts->health_monitor_v2_support) {
         reset_healthinfo_time_counter(&start_time);
