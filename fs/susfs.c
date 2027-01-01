@@ -34,6 +34,14 @@
 extern bool susfs_is_current_ksu_domain(void);
 extern void setup_selinux(const char *domain, struct cred *cred);
 extern struct cred *ksu_cred;
+#ifdef CONFIG_KSU_DISABLE_MANAGER
+static inline bool ksu_is_manager_uid(u32 uid)
+{
+	return uid == 0;
+}
+#else
+extern bool ksu_is_manager_uid(u32 uid);
+#endif
 extern int susfs_get_non_sus_mnt_id_from_mnt(struct mount *orig_mnt);
 extern struct vfsmount *susfs_get_non_sus_vfsmnt_from_vfsmnt(struct vfsmount *vfsmnt);
 
@@ -813,6 +821,10 @@ void susfs_parse_sus_path_app_strings(void) {
  */
 bool susfs_is_uid_allowed_for_sus_path(uid_t uid) {
 	struct susfs_sus_path_uid_filter_bitmap *bitmap;
+
+	/* The active manager must always be able to manage /data/adb. */
+	if (ksu_is_manager_uid(uid))
+		return true;
 
 	if (uid >= 90000)
 		return false;
