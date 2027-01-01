@@ -20,6 +20,14 @@ root causes of the four boot-time WARN traces observed on the b1 build.
   `__nops(1)` padding in `arch_spin_trylock()` so the LL/SC alternative
   matches the 28-byte LSE sequence. Runtime alternatives still fall back
   to LL/SC on CPUs without LSE. THP was rejected and is unchanged.
+- **On-device b7 verification** (boot ID
+  `c30bc6cb-1b9b-4608-b809-3041ebb818b1`): `tainted=0`, zero
+  IRQ/touch WARN/BUG lines across the observed boot off/on resume,
+  fingerprint/SUSFS profile/kallsyms/SELinux/manager checks pass. Median
+  Settings cold start 585 ms vs b6 595 ms and 128 MiB SHA-256 1081 ms vs
+  b6 1031 ms are inside noise (no gain), so the Proton name is kept.
+  See `docs/releases/20270101-b7.md`; metamodule analysis is in
+  `docs/modules-compatibility.md`.
 
 ## Applied in b6
 
