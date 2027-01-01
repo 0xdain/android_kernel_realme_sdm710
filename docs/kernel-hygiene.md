@@ -1,7 +1,33 @@
 # Kernel hygiene and boot-warning notes
 
-This file records the release-hardening audit for RedShift b2 and the
+This file records the release-hardening audit for RedShift b2-b5 and the
 root causes of the four boot-time WARN traces observed on the b1 build.
+
+## Applied in b5
+
+- **IKCONFIG exposure redacted while keeping `/proc/config.gz`**
+  (`scripts/redact-config.sh`, `kernel/Makefile`): Android 17 requires
+  `/proc/config.gz` to exist and be readable, so `CONFIG_IKCONFIG` and
+  `CONFIG_IKCONFIG_PROC` stay enabled. The embedded gzip stream is filtered
+  at build time to omit `CONFIG_KSU*`, `CONFIG_KSU_SUSFS*`, `CONFIG_CMDLINE*`,
+  `CONFIG_LOCALVERSION` values and the KernelSU/SUSFS warning header. The
+  real build `.config` is unchanged; the resulting `/proc/config.gz` is still
+  valid gzip and reports `# CONFIG_HAVE_ARCH_VMAP_STACK is not set` plus the
+  generic kernel options.
+- **Zero-config SUSFS profile** (`KernelSU` submodule commit `559f5e32`,
+  `docs/susfs/README.md`): the kernel seeds `.susfs.json` and
+  `susfs_cmdline.txt` on first boot only when no persisted config exists,
+  with a success marker written at `on_boot_completed()` and automatic
+  rollback/opt-out markers on failure. `hide_sus_mnts_for_non_su_procs`
+  remains `false` for Zygisk compatibility.
+- **App Zygote SELinux probe normalization** (`security/selinux/hooks.c`):
+  failed writes of `current` from `u:r:app_zygote:*` return `-EINVAL`
+  instead of `-EPERM`/`-EACCES` in both the normal and SUSFS setprocattr
+  paths, while keeping the denial and audit record.
+- **Manager exemption from `sus_path` hiding** (`fs/susfs.c`): the active
+  manager UID is always allowed to see `/data/adb`, in addition to the
+  default `sus_path_uid_filter` package entry, so alternate/dynamic managers
+  keep working.
 
 ## Applied in b2/b3
 

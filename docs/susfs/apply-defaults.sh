@@ -1,8 +1,9 @@
 #!/system/bin/sh
-# Apply the RedShift default SUSFS profile manually from a root shell.
-# Run this only after reviewing docs/susfs/README.md.  This script does not
-# reboot the device; reboot manually for post-fs-data/boot-completed hooks to
-# apply the persisted configuration.
+# Restore the RedShift default SUSFS profile manually from a root shell.
+# b5 normally seeds this profile automatically on first boot; use this script
+# for manual recovery or after customizing the profile.  Review
+# docs/susfs/README.md first.  This script does not reboot the device; reboot
+# manually for post-fs-data/boot-completed hooks to apply the configuration.
 set -e
 
 DIR=$(dirname "$0")
@@ -24,3 +25,4 @@ chmod 600 "$ADB_KSU/susfs_cmdline.txt"
 
 /data/adb/ksu/bin/ksu_susfs config restore "$DIR/susfs-default.json"
 echo "Default SUSFS config installed; reboot to apply."
+echo "Note: auto-seeding stays disabled if /data/adb/ksu/.redshift_profile_disabled exists."
