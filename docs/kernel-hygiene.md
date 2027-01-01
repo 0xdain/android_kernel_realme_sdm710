@@ -18,8 +18,9 @@ root causes of the four boot-time WARN traces observed on the b1 build.
   unchanged. This closes SecIron envdetect's `kernelSU`/`adbRoot` probes
   used by POSPAY 3.0.1 (verified on-device on b6: `kernelSU=false`,
   `adbRoot=false`, summary `OK: no dirty sepolicy found`; POSPAY's residual
-  block is a persisted/server-side Everisk risk message, not this probe).
-  Details and real b5/b6 test evidence are in
+  block is a server-side Everisk device risk record created by the b5
+  detection, confirmed because the same Alert ID returned after app data
+  was cleared, not this probe). Details and real b5/b6 test evidence are in
   `docs/releases/20270101-b6.md`.
 
 ## Applied in b5
