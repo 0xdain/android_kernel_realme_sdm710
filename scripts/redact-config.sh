@@ -29,4 +29,32 @@ grep -Ev \
     -e '^CONFIG_LOCALVERSION=' \
     -e '^CONFIG_CMDLINE([A-Za-z0-9_]*=|$)' \
     -e '^# CONFIG_CMDLINE[A-Za-z0-9_]* is not set$' \
-    "$1"
+    "$1" | awk '
+function is_header(i) {
+    return lines[i] == "#" && i + 2 <= n &&
+           substr(lines[i + 1], 1, 2) == "# " && lines[i + 2] == "#"
+}
+{ lines[++n] = $0 }
+END {
+    last_blank = 1
+    for (i = 1; i <= n; i++) {
+        if (lines[i] == "#") {
+            if (is_header(i)) {
+                print lines[i]
+                print lines[i + 1]
+                print lines[i + 2]
+                i += 2
+                last_blank = 0
+            }
+            continue
+        }
+        if (lines[i] == "") {
+            if (last_blank)
+                continue
+            last_blank = 1
+        } else {
+            last_blank = 0
+        }
+        print lines[i]
+    }
+}'
