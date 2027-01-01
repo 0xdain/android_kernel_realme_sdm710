@@ -1,0 +1,96 @@
+# Kernel hygiene and boot-warning notes
+
+This file records the release-hardening audit for RedShift b2 and the
+root causes of the four boot-time WARN traces observed on the b1 build.
+
+## Applied in b2
+
+- **IKCONFIG/IKHEADERS exposure removed** (`CONFIG_IKCONFIG`,
+  `CONFIG_IKCONFIG_PROC`, `CONFIG_IKHEADERS` disabled). b1 exposed
+  `/proc/config.gz` (34 KB) and `/sys/kernel/kheaders.tar.xz` (3.1 MB);
+  `CONFIG_KSU_SUSFS_*` options in the config advertise the hiding stack and
+  both interfaces are unnecessary at runtime.
+- **SUSFS symbol hiding completed** (`scripts/kallsyms.c`): the upstream
+  v2.4.0 table predated current BakaSU symbols. The exact list was extended
+  for the BakaSU/SUSFS objects and prefix rules now cover `ksu_`, `__ksu_`,
+  `ksud_`, `susfs_`, `kernelsu`, `__initcall_kernelsu` and
+  `__exitcall_kernelsu`. Generic kernel helpers and BakaSU runtime lookup
+  symbols (`write_op`, `module_blacklist`, `kallsyms_on_each_symbol`, etc.)
+  remain visible to the kernel resolver.
+- **SELinux hide enabled by default** via
+  `CONFIG_CMDLINE="kernelsu.force_feature=selinux_hide:1"` and
+  `CONFIG_CMDLINE_EXTEND=y`. BakaSU's supported `force_feature` parameter is
+  applied by `ksu_feature_apply_forced()` after the policy backup exists.
+- **OPEN_REDIRECT enabled** (`CONFIG_KSU_SUSFS_OPEN_REDIRECT=y`) using the
+  4.9 `do_last()`/`do_tmpfile()`/`do_o_path()`/`readlinkat()` hooks. No
+  redirect entries are configured by default.
+
+## Boot WARN root causes resolved in b2
+
+1. **`gpio_to_desc: invalid GPIO -517`** (`oppo_fp_common_probe`)
+   - Root cause: `struct fp_data.gpio_index[]` was `uint32_t`; the
+     `-EPROBE_DEFER` (-517) return from `of_get_named_gpio()` wrapped to a
+     large unsigned value, bypassed the `< 0` check, and was passed to
+     `gpio_get_value()`.
+   - Fix: store GPIO numbers in a signed `int`, propagate `-EPROBE_DEFER`
+     from both parent and one-gpio-for-three-IC parsing so the platform
+     driver retries after the PM660 gpiochip probes, and keep other
+     negative errors as probe failures.
+   - On-device check after flashing b2: no `invalid GPIO -517` warning and
+     `/proc/fp_id` still reports the installed fingerprint sensor.
+
+2. **`proc_dir_entry 'devinfo/ufs_version' already registered` and
+   `proc_dir_entry 'devinfo/ufs' already registered`** (x2)
+   - Root cause: `ufshcd_scsi_add_wlus()` registered both proc entries after
+     adding the UFS device WLUN and then fell through to the shared `out:`
+     label which registered them a second time. The `out:` path also
+     dereferenced `hba->sdev_ufs_device` on failure paths.
+   - Fix: removed the duplicate registration from the `out:` label; entries
+     are created once after successful WLUN addition.
+
+3. **`A device is required for dma_sync`** (`ion_pages_sync_for_device`)
+   - Root cause: `alloc_buffer_page()` called
+     `ion_pages_sync_for_device(NULL, ...)` for cached pages from the system
+     heap, triggering `WARN_ONCE(!dev, ...)`.
+   - Fix: pass the system heap's device (`heap->heap.priv`) instead of NULL.
+
+All four traces were boot-time, before or unrelated to BakaSU init, and
+none were KSU/SUSFS stack traces.
+
+## Defconfig hardenings already present
+
+- `CONFIG_MODULE_SIG=y`, `CONFIG_MODULE_SIG_FORCE=y`,
+  `CONFIG_MODULE_SIG_ALL=y`, `CONFIG_MODULE_SIG_SHA512=y`.
+- `CONFIG_HARDENED_USERCOPY=y`, `CONFIG_FORTIFY_SOURCE=y`,
+  `CONFIG_STACKPROTECTOR_STRONG=y`, `CONFIG_DEFAULT_SECURITY_SELINUX=y`,
+  `CONFIG_SECURITY_PERF_EVENTS_RESTRICT=y`.
+- `# CONFIG_DEVMEM is not set`, `# CONFIG_DEVKMEM is not set`,
+  `# CONFIG_DEVPORT is not set`, `# CONFIG_DEBUG_INFO is not set`,
+  `# CONFIG_SLUB_DEBUG is not set`, `# CONFIG_KSU_DEBUG is not set`.
+- `CONFIG_KALLSYMS=y` / `CONFIG_KALLSYMS_ALL=y` are intentionally kept:
+  BakaSU's symbol resolver and the compile-time kallsyms filter depend on
+  the kallsyms table even when KSU/SUSFS names are hidden.
+- `CONFIG_KPROBES=y` / `CONFIG_KPROBE_EVENT=y` / `CONFIG_FTRACE=y` are used
+  by vendor debugging/perfetto tracing paths on this platform; not changed
+  without approval.
+
+## Proposed for a later release (not applied in b2)
+
+These are intentionally left for explicit approval and on-device boot/root
+validation:
+
+| Proposal | Reason | Risk to validate |
+| --- | --- | --- |
+| `CONFIG_SECURITY_SELINUX_DEVELOP=n` | Removes `enforcing=` boot param and runtime `selinux/enforce` write; guarantees enforcing mode and removes `selinux_state.enforcing` field. | Android init/manager `setenforce` behavior; BakaSU selinux_hide status page must be verified on boot. |
+| `CONFIG_MODULE_FORCE_UNLOAD=n` | Prevents forced unload of in-use/signed modules; root hardening. | Vendor module unload/recovery workflows. |
+| `CONFIG_MAGIC_SYSRQ=n` | Removes SysRq trigger surface (debug facility, not needed in daily use). | Recovery/debug tooling that injects SysRq over USB/keyboard. |
+| `CONFIG_KPROBE_EVENT=n`, `CONFIG_BPF_EVENTS=n`, `CONFIG_PROBE_EVENTS=n`, `CONFIG_FTRACE=n`, `CONFIG_SCHED_DEBUG=n`, `CONFIG_SCHEDSTATS=n` | Reduce tracing/debug sysfs surface and kernel size for release. | Perfetto/GPU/WiFi vendor tracing and performance tooling; keep if used. |
+| `CONFIG_IOMMU_DEBUG=n`, `CONFIG_IOMMU_DEBUG_TRACKING=n`, `CONFIG_IOMMU_TESTS=n` | Remove debug/test IOMMU paths and overhead. | Vendor IOMMU stability on SDM710; needs boot/display/storage testing. |
+| `CONFIG_MMC_TEST=n`, `CONFIG_USB_EHSET_TEST_FIXTURE=n`, `CONFIG_USB_LINK_LAYER_TEST=n`, `CONFIG_QMP_DEBUGFS_CLIENT=n` | Test/debug drivers not needed in production. | Low risk, but unrelated vendor test tooling. |
+| `CONFIG_KSU_SUSFS_ENABLE_LOG=n` | Compiles out SUSFS `pr_info` logging strings; reduces dmesg traces and size. | Loses runtime SUSFS logging even when manager logging is enabled; keep for diagnostics if desired. |
+| `CONFIG_IPC_LOGGING=n`, `CONFIG_CPU_FREQ_SWITCH_PROFILER=n` | Vendor debug/profiling instrumentation. | Vendor diagnostics/monitor daemons; validate with ROM telemetry. |
+| `CONFIG_KPROBES=n` / `CONFIG_KPROBE_EVENT=n` (if vendor allows) | Removes unused kprobe surface; BakaSU SUSFS inline mode does not use kprobes. | Vendor drivers/perfetto may rely on kprobes; needs matrix testing. |
+
+Note: the legacy `#ifdef VENDOR_EDIT` / `#ifdef OPLUS_*` comment-style lines
+in the vendor defconfig are ignored by Kconfig and were left untouched to
+avoid breaking vendor project build scripts.
