@@ -5,6 +5,11 @@
 > committed defconfig. Sections 0–2 retain the pre-implementation hook inventory and 4.9 adaptation
 > analysis as implementation documentation; sections 3–8 record the approved decisions, final
 > commit series, build verification, on-device verification checklist and known limitations.
+>
+> **b2 production hardening:** SUSFS symbol hiding and OPEN_REDIRECT are enabled, BakaSU
+> `selinux_hide` is forced at boot via `CONFIG_CMDLINE_EXTEND`, the default SUSFS profile is
+> documented in `docs/susfs/README.md`, the b1 boot WARN traces are fixed, and IKCONFIG/IKHEADERS
+> are removed from the release defconfig.  See `docs/kernel-hygiene.md` and the b2 release notes.
 
 # BakaSU + SUSFS v2.4.0 — Integration Guide (RedShift Kernel 4.9.337)
 
@@ -582,16 +587,16 @@ function/file against the pristine 4.9.337 tarball.
    fsnotify, 4.9 mount IDA, 4.9 `readlink`, 4.9 `kernel_read`, etc.).
 5. **SUSFS symbol hiding**: `--ksu-susfs-symbol-hide` was backported into the 4.9
    `scripts/kallsyms.c` `read_symbol()` path and passed from `scripts/link-vmlinux.sh`.
-   `CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS` stays **disabled** in the committed defconfig. A
-   throwaway validation build with it enabled succeeded and removed the listed symbols from the
-   generated kallsyms table (see section 5); enable it only after on-device `/proc/kallsyms`
-   verification.
+   In b2 `CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS` is **enabled**, and the symbol filter was
+   extended with BakaSU/SUSFS exact entries plus `ksu_`/`__ksu_`/`ksud_`/`susfs_`/`kernelsu`
+   prefix matching so no KSU/SUSFS names remain in the built kallsyms table.
 6. **Defconfig feature set**: `CONFIG_KSU=y`, `CONFIG_KSU_SUSFS=y`, tracepoint/manual hook modes
    off, `KSU_MULTI_MANAGER_SUPPORT=y`, `KSU_DEBUG=n`. Enabled SUSFS features:
    `SUS_PATH`, `SUS_MOUNT`, `SUS_KSTAT`, `SPOOF_UNAME`, `ENABLE_LOG`,
-   `SPOOF_CMDLINE_OR_BOOTCONFIG`, `SUS_MAP`, `PRIORITY_UID_FILTER`. Disabled for first flash:
-   `OPEN_REDIRECT` (experimental; validated in a throwaway build) and
-   `HIDE_KSU_SUSFS_SYMBOLS`.
+   `SPOOF_CMDLINE_OR_BOOTCONFIG`, `SUS_MAP`, `PRIORITY_UID_FILTER`, `HIDE_KSU_SUSFS_SYMBOLS`
+   and `OPEN_REDIRECT`. b2 also forces BakaSU `selinux_hide` with
+   `kernelsu.force_feature=selinux_hide:1` via `CONFIG_CMDLINE_EXTEND` and removes
+   IKCONFIG/IKHEADERS exposure.
 7. **Preinit**: left enabled (`KSU_NO_PREINIT` is not defined anywhere). BakaSU's static preinit
    runner (`preinit/runner.elf`, `preinit/blob.o`, `preinit/preinit.o`) built successfully with
    Proton Clang 13/ld.lld. If it misbehaves on-device, disable it consistently by defining
@@ -697,18 +702,20 @@ boot partition before flashing).
 
 ## 7. Known limitations and notes
 
-- **Not device-tested**: build and symbol-level checks are complete, but runtime behavior,
-  boot stability and SELinux policy interaction are unverified until flashed.
-- **`OPEN_REDIRECT` disabled by default**: the code is compiled out of the default image because
-  the feature is marked experimental. It compiles cleanly when enabled and was validated in a
-  throwaway build; enable `CONFIG_KSU_SUSFS_OPEN_REDIRECT=y` only after the base works on-device.
-  Because 4.9 lacks `struct kstat.mnt_id`/`STATX_MNT_ID`, SUSFS's `stat->mnt_id` assignments are
-  omitted; `/proc` fdinfo paths still use SUSFS's `spoofed_mnt_id` table field.
-- **Symbol hiding disabled by default**: the build-time hide option works in validation, but the
-  upstream SUSFS v2.4.0 symbol list is an exact-match list and does not cover every newer
-  BakaSU-only symbol (e.g. `ksu_handle_devpts`, `ksu_handle_setuid`, dynamic-manager helpers,
-  `susfs_free_mark`). If complete hiding is required, extend the list in `scripts/kallsyms.c` and
-  verify `/proc/kallsyms` on-device before enabling. Keep it off for the first flash as approved.
+- **b2 requires device verification**: build and symbol-level checks are clean, but boot, root,
+  the forced selinux_hide path, OPEN_REDIRECT and the WARN fixes must be validated after flashing
+  b2.  b1 device verification passed baseline root/hiding.
+- **`OPEN_REDIRECT` enabled, no rules by default**: the feature is compiled in b2, but the shipped
+  SUSFS profile leaves `open_redirect` empty. Because 4.9 lacks `struct kstat.mnt_id`/
+  `STATX_MNT_ID`, SUSFS's `stat->mnt_id` assignments are omitted; `/proc` fdinfo paths still use
+  SUSFS's `spoofed_mnt_id` table field.
+- **Symbol hiding enabled**: the extended `scripts/kallsyms.c` filter hides all BakaSU/SUSFS
+  kallsyms names in the image; verify `/proc/kallsyms` as root after flashing b2 (apps/shell are
+  already denied by SELinux).  Generic kernel helpers and BakaSU runtime lookup symbols such as
+  `write_op` are intentionally left visible.
+- **Default SUSFS profile is opt-in**: `docs/susfs/susfs-default.json` and
+  `docs/susfs/fake_cmdline.txt` are shipped documentation; the kernel does not auto-write
+  `/data/adb/ksu/.susfs.json`.  Install with `docs/susfs/apply-defaults.sh` and reboot manually.
 - **Preinit enabled**: BakaSU's runner is embedded and hooked in `fs/exec.c`; it built cleanly, but
   its runtime behavior (PID 1 `/system/bin/init selinux_setup`) must be confirmed on-device.
 - **SELinux implementation details**: `ksu_selinux_hide_running` is declared in
