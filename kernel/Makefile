@@ -122,9 +122,14 @@ $(obj)/configs.o: $(obj)/config_data.h
 
 # config_data.h contains the same information as ikconfig.h but gzipped.
 # Info from config_data can be extracted from /proc/config*
+# Keep /proc/config.gz available for Android userspace, but redact RedShift-
+# specific hardening options from the embedded copy.
+quiet_cmd_ikconfiggz = GZIP    $@
+cmd_ikconfiggz = ($(CONFIG_SHELL) $(srctree)/scripts/redact-config.sh $(KCONFIG_CONFIG) | gzip -n -f -9 > $@) || \
+	(rm -f $@ ; false)
 targets += config_data.gz
-$(obj)/config_data.gz: $(KCONFIG_CONFIG) FORCE
-	$(call if_changed,gzip)
+$(obj)/config_data.gz: $(KCONFIG_CONFIG) $(srctree)/scripts/redact-config.sh FORCE
+	$(call if_changed,ikconfiggz)
 
       filechk_ikconfiggz = (echo "static const char kernel_config_data[] __used = MAGIC_START"; cat $< | scripts/basic/bin2c; echo "MAGIC_END;")
 targets += config_data.h
