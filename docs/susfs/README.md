@@ -56,6 +56,19 @@ The kernel uses its own success marker because ksud deletes
 kernel.  The standard ksud file is still written by ksud at boot completion
 and is not modified by this mechanism.
 
+**On-device validation (2027-01-01):** on the RMX1971 running b7 (same kernel
+source as final b8), after backing up the profile files,
+`.redshift_profile_boot_id` was set to a synthetic stale boot ID while
+`.redshift_profile_success_boot_id` held the current boot ID. After reboot
+the kernel logged `zero-config: previous boot did not complete; rolling back
+default profile` and `zero-config: rolled back and disabled auto-seeding`;
+it removed `.susfs.json` and `susfs_cmdline.txt`, removed both markers and
+created `.redshift_profile_disabled`. The device booted normally with the
+real uname/cmdline and no data or module loss. Restoring the backed-up files
+and deleting the disabled marker, then rebooting, logged
+`zero-config: default profile active` and advanced both markers to the new
+boot ID. See `docs/releases/20270101-b8.md` for the recorded results.
+
 ### Changing, disabling or re-enabling
 
 - **Edit through BakaSU/ksud**: once `.susfs.json` differs from the embedded

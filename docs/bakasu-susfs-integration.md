@@ -630,7 +630,7 @@ Base: `r5p` @ `657b1c28b9c1` (untouched). Branch: `bakasu-susfs`.
    - This document (`docs: add BakaSU + SUSFS integration guide`). No build-fix commit was needed:
      the first full build after the hook series compiled cleanly.
 
-All commits carry an `Assisted-by: DeepSeek V4.1 Flash <noreply@opencode.ai>` trailer.
+RedShift b1-b5 commits carry an `Assisted-by: DeepSeek V4.1 Flash <noreply@opencode.ai>` trailer. Five later b6/b7 commits (`77db8e505306`, `9cfcd187b0e6`, `0e5045510867`, `2bdea7a6e5e7`, `e57de5134cbe`) lack the trailer; DeepSeek assistance is credited in the release docs and final release notes. Upstream/base kernel commits retain their original authors and committers.
 
 ## 5. Build verification
 
