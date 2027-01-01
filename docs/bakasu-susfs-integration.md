@@ -10,8 +10,9 @@
 > `selinux_hide` is forced at boot via `CONFIG_CMDLINE_EXTEND`, the default SUSFS profile is
 > documented in `docs/susfs/README.md`, and the b1 boot WARN traces are fixed. b2 removed
 > IKCONFIG/IKCONFIG_PROC and bootlooped because Android 17 requires `/proc/config.gz`; b3 restores
-> them while keeping IKHEADERS disabled. See `docs/kernel-hygiene.md` and
-> `docs/releases/20270101-b3.md`.
+> them while keeping IKHEADERS disabled. b3 regressed `oppo_fp_common` probe via deferred GPIO
+> handling; b4 replaces that deferral with a warning-free default fp-id fallback. See
+> `docs/kernel-hygiene.md` and `docs/releases/20270101-b4.md`.
 
 # BakaSU + SUSFS v2.4.0 — Integration Guide (RedShift Kernel 4.9.337)
 

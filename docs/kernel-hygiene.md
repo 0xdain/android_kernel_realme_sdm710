@@ -40,19 +40,31 @@ root causes of the four boot-time WARN traces observed on the b1 build.
   `CONFIG_IKCONFIG_PROC=y`; keep `CONFIG_IKHEADERS` disabled. All other b2
   hiding/fix changes remain. b2 is superseded and should not be flashed.
 
-## Boot WARN root causes resolved in b2
+## Boot WARN root causes resolved in b2/b4
 
 1. **`gpio_to_desc: invalid GPIO -517`** (`oppo_fp_common_probe`)
-   - Root cause: `struct fp_data.gpio_index[]` was `uint32_t`; the
-     `-EPROBE_DEFER` (-517) return from `of_get_named_gpio()` wrapped to a
-     large unsigned value, bypassed the `< 0` check, and was passed to
-     `gpio_get_value()`.
-   - Fix: store GPIO numbers in a signed `int`, propagate `-EPROBE_DEFER`
-     from both parent and one-gpio-for-three-IC parsing so the platform
-     driver retries after the PM660 gpiochip probes, and keep other
-     negative errors as probe failures.
-   - On-device check after flashing b2: no `invalid GPIO -517` warning and
-     `/proc/fp_id` still reports the installed fingerprint sensor.
+   - Root cause: the FPC device trees specify
+     `oplus,fp_gpio_0 = <&pm660_gpios 6 GPIO_ACTIVE_LOW>`, but
+     `pm660_gpios` declares `qcom,gpios-disallowed = <1 5 6 7 8 10>`.
+     `pmic_gpio_of_xlate()` rejects GPIO 6, and gpiolib-of reports the
+     resulting "no matching gpiochip" condition as `-EPROBE_DEFER` forever.
+     In b1 the unsigned `struct fp_data.gpio_index[]` wrapped -517, bypassed
+     the `< 0` check, and passed it to `gpio_get_value()`, which warned and
+     returned 0; that 0 matched the `fpc_fingerprint` fp-id 0 child and let
+     probe succeed by accident.
+   - b2/b3 regression: storing GPIO numbers as signed and propagating
+     `-EPROBE_DEFER` silenced the warning but made the probe defer forever:
+     `soc:oplus_fp_common` never bound, `/proc/fp_id` did not exist, and the
+     fingerprint HAL looped with `read_proc_string_data open error` and
+     `oppo_fp_type_init fp read err`.
+   - b4 fix (`6f2b524e0399`): treat an unavailable ID GPIO as the legacy
+     default `fp_id = 0` in both parent and one-gpio-for-three-IC parsing,
+     and do not call `gpio_get_value()` on the invalid GPIO number. This
+     keeps the invalid-GPIO WARN gone while allowing the driver to bind,
+     register `/proc/fp_id` (`F_1511`, `FP_FPC_1511`), and clear
+     `fp_data_ptr` on probe failure.
+   - On-device check after flashing b4: no `invalid GPIO` WARN,
+     `/proc/fp_id` reports `F_1511`, and the fingerprint HAL registers.
 
 2. **`proc_dir_entry 'devinfo/ufs_version' already registered` and
    `proc_dir_entry 'devinfo/ufs' already registered`** (x2)
