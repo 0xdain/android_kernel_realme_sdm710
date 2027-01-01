@@ -704,12 +704,61 @@ static int read_symbol(FILE *in, struct sym_entry *s)
 			"uid_policy_release",
 			"volumedown_pressed_count",
 			"volumeup_pressed_count",
+			"__param_string_block_modules",
+			"access_write",
+			"backup_policydb",
+			"backup_sidtab",
+			"cached_zygote_next_sid",
+			"cfi_suffix",
+			"detect_conflict_thread",
+			"do_dynamic_manager",
+			"do_get_full_version",
+			"do_get_hook_type",
+			"do_get_kernel_patch_implement",
+			"do_get_managers",
+			"do_ksu_adb_root_handle_execve",
+			"do_track_throne",
+			"dynamic_manager",
+			"get_pkg_from_apk_path",
+			"has_v1_signature_file",
+			"init_session_keyring",
+			"is_ksud_exists",
+			"is_manager",
+			"is_zygote_next",
+			"kAdbd",
+			"kallsyms_on_each_symbol_fn",
+			"kernel_patch_type",
+			"manage_try_umount",
+			"my_write_access",
+			"orig_access_write",
+			"phys_from_virt",
+			"scan_call_to",
+			"selinux_write_op",
+			"setup_ksu_cred_selinux",
+			"setup_ksu_cred_session_keyring",
+			"symbol_region",
+			"try_umount",
 			NULL
 		};
 		const char * const *p;
 
 		for (p = ksu_susfs_prefixes; *p; p++)
 			if (strcmp(sym, *p) == 0)
+				return -1;
+
+		static const char * const ksu_susfs_name_prefixes[] = {
+			"__ksu_",
+			"__initcall_kernelsu",
+			"__exitcall_kernelsu",
+			"kernelsu",
+			"ksu_",
+			"ksud_",
+			"susfs_",
+			NULL
+		};
+
+		for (p = ksu_susfs_name_prefixes; *p; p++)
+			if (strncmp(sym, *p, strlen(*p)) == 0)
 				return -1;
 	}
 
