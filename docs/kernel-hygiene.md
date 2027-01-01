@@ -1,7 +1,23 @@
 # Kernel hygiene and boot-warning notes
 
-This file records the release-hardening audit for RedShift b2-b5 and the
+This file records the release-hardening audit for RedShift b2-b6 and the
 root causes of the four boot-time WARN traces observed on the b1 build.
+
+## Applied in b6
+
+- **SUSFS hidden-type registration on all `add_type()` branches** (`KernelSU`
+  submodule `8824fb233173`): the 4.9 flex_array legacy branch previously did
+  not call `susfs_add_sus_type()`, so `ksu` and `ksu_file` were not rejected
+  by SUSFS app-UID context resolution.
+- **App-UID SELinux root-type probe filtering**
+  (`security/selinux/ss/services.c`): `susfs_string_to_context_struct()`
+  rejects stock/fallback root-related type names (`adbroot`, `ksu`,
+  `ksu_file`, `su`, `magisk*`, `lsposed_file`, `xposed_data`, `xposed_file`,
+  `apatch`, `kpatch`) for app UIDs (`>= 10000`), returning `-EINVAL` as for
+  unknown contexts. Kernel SELinux enforcement and root/su paths are
+  unchanged. This closes SecIron envdetect's `kernelSU`/`adbRoot` probes
+  used by POSPAY 3.0.1. Details and real b5 test evidence are in
+  `docs/releases/20270101-b6.md`.
 
 ## Applied in b5
 
