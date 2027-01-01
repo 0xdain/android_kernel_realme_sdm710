@@ -6,7 +6,7 @@
   "logging": false,
   "hide_sus_mnts_for_non_su_procs": false,
   "uname": {
-    "version": "#1 SMP PREEMPT Fri Jan 1 00:00:00 UTC 2027",
+    "version": "#1 SMP PREEMPT Fri Jun 23 08:45:12 UTC 2023",
     "release": "4.9.337-perf+"
   },
   "sus_path": [
