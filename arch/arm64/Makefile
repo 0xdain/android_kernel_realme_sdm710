@@ -45,6 +45,13 @@ KBUILD_DEFCONFIG := defconfig
 lseinstr := $(call as-instr,.arch_extension lse,-DCONFIG_AS_LSE=1)
 
 ifeq ($(CONFIG_ARM64_LSE_ATOMICS), y)
+  ifeq ($(cc-name),clang)
+    # Clang's integrated assembler does not apply the file-scope
+    # .arch_extension lse to C inline asm.  Target ARMv8.1-A so the LSE
+    # atomics in the alternative paths assemble; runtime alternatives still
+    # fall back to LL/SC on CPUs without LSE.
+    lseflags := -march=armv8.1-a
+  endif
   ifeq ($(lseinstr),)
 $(warning LSE atomics not supported by binutils)
   endif
@@ -82,11 +89,11 @@ ifeq ($(CONFIG_COMPAT_VDSO), y)
   endif
 endif
 
-KBUILD_CFLAGS	+= -mgeneral-regs-only $(lseinstr) $(vdso32)
+KBUILD_CFLAGS	+= -mgeneral-regs-only $(lseinstr) $(lseflags) $(vdso32)
 KBUILD_CFLAGS	+= -fno-asynchronous-unwind-tables
 KBUILD_CFLAGS	+= $(call cc-option, -mpc-relative-literal-loads)
 KBUILD_CFLAGS	+= -fno-pic
-KBUILD_AFLAGS	+= $(lseinstr) $(vdso32)
+KBUILD_AFLAGS	+= $(lseinstr) $(lseflags) $(vdso32)
 
 ifeq ($(CONFIG_CPU_BIG_ENDIAN), y)
 KBUILD_CPPFLAGS	+= -mbig-endian
