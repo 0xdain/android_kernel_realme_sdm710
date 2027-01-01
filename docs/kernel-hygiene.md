@@ -3,13 +3,13 @@
 This file records the release-hardening audit for RedShift b2 and the
 root causes of the four boot-time WARN traces observed on the b1 build.
 
-## Applied in b2
+## Applied in b2/b3
 
-- **IKCONFIG/IKHEADERS exposure removed** (`CONFIG_IKCONFIG`,
-  `CONFIG_IKCONFIG_PROC`, `CONFIG_IKHEADERS` disabled). b1 exposed
-  `/proc/config.gz` (34 KB) and `/sys/kernel/kheaders.tar.xz` (3.1 MB);
-  `CONFIG_KSU_SUSFS_*` options in the config advertise the hiding stack and
-  both interfaces are unnecessary at runtime.
+- **IKHEADERS exposure removed** (`CONFIG_IKHEADERS` disabled). b1 exposed
+  `/sys/kernel/kheaders.tar.xz` (3.1 MB), which is not needed at runtime.
+  `CONFIG_IKCONFIG` and `CONFIG_IKCONFIG_PROC` are intentionally **kept**:
+  Android 17's `Debug.isVmapStack()` requires `/proc/config.gz` and aborts
+  `system_server` if it is missing (see the b2 postmortem below).
 - **SUSFS symbol hiding completed** (`scripts/kallsyms.c`): the upstream
   v2.4.0 table predated current BakaSU symbols. The exact list was extended
   for the BakaSU/SUSFS objects and prefix rules now cover `ksu_`, `__ksu_`,
@@ -24,6 +24,21 @@ root causes of the four boot-time WARN traces observed on the b1 build.
 - **OPEN_REDIRECT enabled** (`CONFIG_KSU_SUSFS_OPEN_REDIRECT=y`) using the
   4.9 `do_last()`/`do_tmpfile()`/`do_o_path()`/`readlinkat()` hooks. No
   redirect entries are configured by default.
+
+## b2 bootloop postmortem and b3 fix
+
+- b2 booted through the kernel and BakaSU init but `system_server` aborted
+  repeatedly with:
+  `Check failed: result == OK Kernel configs could not be fetched. b/151092221`
+  in `android_os_Debug_isVmapStack()` called from
+  `MemInfoReader.getKernelUsedSizeKb()`/`AppProfiler`.
+- Root cause: b2 disabled `CONFIG_IKCONFIG` and `CONFIG_IKCONFIG_PROC`, which
+  removed `/proc/config.gz`. Android 17 userspace reads that file to check
+  kernel config (`VMAP_STACK`) and aborts `system_server` when it is absent,
+  causing the zygote/system_server restart loop at the ROM logo.
+- Fix in b3 (`0ce6b95c7f2a`): restore `CONFIG_IKCONFIG=y` and
+  `CONFIG_IKCONFIG_PROC=y`; keep `CONFIG_IKHEADERS` disabled. All other b2
+  hiding/fix changes remain. b2 is superseded and should not be flashed.
 
 ## Boot WARN root causes resolved in b2
 

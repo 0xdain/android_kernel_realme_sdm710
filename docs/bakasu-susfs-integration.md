@@ -6,10 +6,12 @@
 > analysis as implementation documentation; sections 3–8 record the approved decisions, final
 > commit series, build verification, on-device verification checklist and known limitations.
 >
-> **b2 production hardening:** SUSFS symbol hiding and OPEN_REDIRECT are enabled, BakaSU
+> **Production hardening (b2/b3):** SUSFS symbol hiding and OPEN_REDIRECT are enabled, BakaSU
 > `selinux_hide` is forced at boot via `CONFIG_CMDLINE_EXTEND`, the default SUSFS profile is
-> documented in `docs/susfs/README.md`, the b1 boot WARN traces are fixed, and IKCONFIG/IKHEADERS
-> are removed from the release defconfig.  See `docs/kernel-hygiene.md` and the b2 release notes.
+> documented in `docs/susfs/README.md`, and the b1 boot WARN traces are fixed. b2 removed
+> IKCONFIG/IKCONFIG_PROC and bootlooped because Android 17 requires `/proc/config.gz`; b3 restores
+> them while keeping IKHEADERS disabled. See `docs/kernel-hygiene.md` and
+> `docs/releases/20270101-b3.md`.
 
 # BakaSU + SUSFS v2.4.0 — Integration Guide (RedShift Kernel 4.9.337)
 
