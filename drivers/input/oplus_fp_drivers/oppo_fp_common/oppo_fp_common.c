@@ -86,14 +86,20 @@ static int get_manufacture_id_value(struct fp_data *fp_data)
     }
 
     fp_id_gpio = of_get_named_gpio(fp_data->dev->of_node, "oplus,fp_gpio_0", 0);
-    if (fp_id_gpio == -EPROBE_DEFER) {
-        ret = -EPROBE_DEFER;
-        goto exit;
-    }
     if (fp_id_gpio < 0) {
-        dev_err(fp_data->dev, "falied to get id gpio!\n");
-        ret = -FP_ERROR_GENERAL;
-        goto exit;
+        /*
+         * gpiolib-of reports a permanently invalid GPIO specifier (for
+         * example a pin rejected by the PMIC gpio xlate) as -EPROBE_DEFER.
+         * Do not defer forever; keep the legacy default fp_id of 0 without
+         * passing the invalid GPIO number to gpio_get_value().
+         */
+        dev_info(fp_data->dev,
+                 "oplus,fp_gpio_0 unavailable (%d), using default fp_id 0\n",
+                 fp_id_gpio);
+        fp_data->gpio_index[0] = -1;
+        fp_data->fp_id[0] = 0;
+        devm_pinctrl_put(fp_id_pinctrl);
+        return FP_OK;
     }
 
     ret = pinctrl_select_state(fp_id_pinctrl, fp_id_pull_up);
@@ -193,14 +199,22 @@ static int fp_gpio_parse_parent_dts(struct fp_data *fp_data)
             snprintf(fp_gpio_current_node, FP_ID_MAX_LENGTH - 1, "%s%d", FP_GPIO_PREFIX_NODE, fp_id_index);
             dev_info(fp_data->dev, "fp_gpio_current_node: %s\n", fp_gpio_current_node);
             gpio = of_get_named_gpio(np, fp_gpio_current_node, 0);
-            if (gpio == -EPROBE_DEFER) {
-                ret = -EPROBE_DEFER;
-                goto exit;
-            }
             if (gpio < 0) {
-                dev_err(fp_data->dev, "the param %s is not found !\n", fp_gpio_current_node);
-                ret = -FP_ERROR_GENERAL;
-                goto exit;
+                /*
+                 * On this tree of_get_named_gpio() returns -EPROBE_DEFER
+                 * forever when the DT specifier names a disallowed PMIC
+                 * GPIO (pm660_gpios 6 on the FPC boards). Returning that
+                 * error prevents the driver from ever binding and leaves
+                 * /proc/fp_id absent. Fall back to fp_id 0 (the legacy
+                 * b1 result) without calling gpio_get_value() on an
+                 * invalid GPIO number, so no invalid-GPIO WARN is emitted.
+                 */
+                dev_info(fp_data->dev,
+                         "%s unavailable (%d), using default fp_id 0\n",
+                         fp_gpio_current_node, gpio);
+                fp_data->gpio_index[fp_id_index] = -1;
+                fp_data->fp_id[fp_id_index] = 0;
+                continue;
             }
             fp_data->gpio_index[fp_id_index] = gpio;
             fp_data->fp_id[fp_id_index] = gpio_get_value(gpio);
@@ -508,8 +522,8 @@ exit:
         remove_proc_entry(fp_id_name, NULL);
     }
 
-    if (ret != -EPROBE_DEFER)
-        dev_err(dev, "fp_data probe failed ret = %d\n", ret);
+    fp_data_ptr = NULL;
+    dev_err(dev, "fp_data probe failed ret = %d\n", ret);
     if (fp_data) {
         devm_kfree(dev, fp_data);
     }
