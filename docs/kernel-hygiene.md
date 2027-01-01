@@ -1,7 +1,24 @@
 # Kernel hygiene and boot-warning notes
 
-This file records the release-hardening audit for RedShift b2-b7 and the
+This file records the release-hardening audit for RedShift b2-b8 and the
 root causes of the four boot-time WARN traces observed on the b1 build.
+
+## Final b8
+
+- b8 has identical kernel source and `.config` to b7 (key objects and
+  alternative-section sizes byte-identical) and rebuilds cleanly with Proton
+  Clang 13.0.0. Final on-device verification (boot ID
+  `74ba7d45-1f10-49c0-b059-f8a3a62985bb`): `tainted=0`, zero touch IRQ/WARN
+  lines across three screen off/on cycles, fingerprint/SUSFS/kallsyms/
+  SELinux/manager/su and four cold-launch app spot checks pass.
+- Final gap validation on the same kernel code: Hybrid Mount 6.3.0 content
+  mounting passed in overlay (legacy `mount(2)` fallback, ext4 staging,
+  nuke-ext4-sysfs) and magic (tmpfs + bind) modes; real Zygisk injection with
+  Zygisk Assistant v2.1.4 debug under Zygisk Next 1.5.4 passed; controlled
+  zero-config profile rollback and restore passed on real boots. Test modules
+  and config edits were removed and device state restored.
+- LSE still shows no measured gain (Proton name kept); see
+  `docs/releases/20270101-b8.md`.
 
 ## Applied in b7
 
