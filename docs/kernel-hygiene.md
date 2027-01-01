@@ -16,7 +16,10 @@ root causes of the four boot-time WARN traces observed on the b1 build.
   `apatch`, `kpatch`) for app UIDs (`>= 10000`), returning `-EINVAL` as for
   unknown contexts. Kernel SELinux enforcement and root/su paths are
   unchanged. This closes SecIron envdetect's `kernelSU`/`adbRoot` probes
-  used by POSPAY 3.0.1. Details and real b5 test evidence are in
+  used by POSPAY 3.0.1 (verified on-device on b6: `kernelSU=false`,
+  `adbRoot=false`, summary `OK: no dirty sepolicy found`; POSPAY's residual
+  block is a persisted/server-side Everisk risk message, not this probe).
+  Details and real b5/b6 test evidence are in
   `docs/releases/20270101-b6.md`.
 
 ## Applied in b5
