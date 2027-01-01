@@ -3694,6 +3694,37 @@ int security_read_policy(struct selinux_state *state,
 }
 
 #ifdef CONFIG_KSU_SUSFS
+/*
+ * Root/tamper RASP SDKs probe /sys/fs/selinux/{context,access} for these
+ * domains and types.  KSU-added types are also tracked dynamically through
+ * susfs_add_sus_type(); keep stock root-related types (for example LineageOS
+ * adbroot/su) and fallback names here so app-UID context lookups reject them
+ * just like unknown contexts.
+ */
+static bool susfs_is_hidden_context_type_name(const char *type_name)
+{
+	static const char *const hidden_types[] = {
+		"adbroot",
+		"ksu",
+		"ksu_file",
+		"su",
+		"magisk",
+		"magisk_file",
+		"lsposed_file",
+		"xposed_data",
+		"xposed_file",
+		"apatch",
+		"kpatch",
+	};
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(hidden_types); i++) {
+		if (!strcmp(type_name, hidden_types[i]))
+			return true;
+	}
+	return false;
+}
+
 static int susfs_string_to_context_struct(struct policydb *pol,
 					  struct sidtab *sidtabp,
 					  char *scontext,
@@ -3743,6 +3774,8 @@ static int susfs_string_to_context_struct(struct policydb *pol,
 
 	typdatum = hashtab_search(pol->p_types.table, scontextp);
 	if (!typdatum || typdatum->attribute)
+		goto out;
+	if (unlikely(susfs_is_hidden_context_type_name(scontextp)))
 		goto out;
 	if (likely(susfs_is_sus_type_rcu(typdatum->value)))
 		goto out;
