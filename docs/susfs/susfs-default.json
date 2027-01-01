@@ -1,0 +1,44 @@
+{
+  "version": 2,
+  "enabled": true,
+  "cmdline_or_bootconfig": "/data/adb/ksu/susfs_cmdline.txt",
+  "avc_log_spoofing": true,
+  "logging": false,
+  "hide_sus_mnts_for_non_su_procs": false,
+  "uname": {
+    "version": "#1 SMP PREEMPT Fri Jan 1 00:00:00 UTC 2027",
+    "release": "4.9.337-perf+"
+  },
+  "sus_path": [
+    {
+      "path": "/data/adb",
+      "is_loop": false
+    }
+  ],
+  "sus_kstat": [
+    {
+      "path": "/system/etc/hosts",
+      "spoof_type": "Statically",
+      "statically": {
+        "ino": null,
+        "dev": null,
+        "nlink": null,
+        "size": null,
+        "atime": 1230768000,
+        "atime_nsec": 0,
+        "mtime": 1230768000,
+        "mtime_nsec": 0,
+        "ctime": 1230768000,
+        "ctime_nsec": 0,
+        "blocks": null,
+        "blksize": null
+      }
+    }
+  ],
+  "open_redirect": [],
+  "sus_map": [],
+  "priority_uid_filter": [],
+  "sus_path_uid_filter": [
+    "com.resukisu.resukisu"
+  ]
+}
