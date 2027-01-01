@@ -6089,6 +6089,36 @@ bad:
 	return error;
 }
 
+/*
+ * App Zygote probes whether root-related SELinux types exist by writing
+ * candidate contexts to /proc/thread-self/attr/current and observing the
+ * error.  Unknown contexts fail with -EINVAL during context lookup, while
+ * existing-but-forbidden domains fail later with -EPERM or -EACCES.  Preserve
+ * the denial and its audit record, but report the same -EINVAL as an unknown
+ * context so policy type names such as ksu_file are not disclosed.
+ */
+static int selinux_setprocattr_error(const char *name, u32 sid, int error)
+{
+	static const char app_zygote_prefix[] = "u:r:app_zygote:";
+	char *context = NULL;
+	u32 context_len = 0;
+	int rc;
+
+	if ((error != -EPERM && error != -EACCES) || strcmp(name, "current"))
+		return error;
+
+	rc = security_sid_to_context(&selinux_state, sid, &context,
+				     &context_len);
+	if (rc || !context)
+		return error;
+
+	if (!strncmp(context, app_zygote_prefix,
+		     sizeof(app_zygote_prefix) - 1))
+		error = -EINVAL;
+	kfree(context);
+	return error;
+}
+
 static int selinux_setprocattr(const char *name, void *value, size_t size)
 {
 	struct task_security_struct *tsec;
@@ -6228,7 +6258,7 @@ static int selinux_setprocattr(const char *name, void *value, size_t size)
 
 abort_change:
 	abort_creds(new);
-	return error;
+	return selinux_setprocattr_error(name, mysid, error);
 }
 
 #ifdef CONFIG_KSU_SUSFS
@@ -6371,7 +6401,7 @@ static int susfs_selinux_setprocattr(const char *name, void *value, size_t size)
 
 abort_change:
 	abort_creds(new);
-	return error;
+	return selinux_setprocattr_error(name, mysid, error);
 }
 
 
